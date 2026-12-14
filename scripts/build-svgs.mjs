@@ -1,364 +1,481 @@
-// Generates the animated SVGs used by README.md.
-// Run: node scripts/build-svgs.mjs   (from the github-profile folder)
-// Edit the DATA section below when your numbers or projects change, then re-run.
+// Builds every visual in README.md, in a light and a dark version.
+//   node scripts/build-svgs.mjs        (needs python3 with fonttools + brotli for font subsetting)
+//
+// Design system (see the "TOKENS" section):
+//   colour  - neutral greys + ONE accent (signal orange), used only for the single most important
+//             thing in each panel. Every text/background pair is contrast-checked at build time.
+//   type    - Geist + Geist Mono (OFL, embedded + subset into each SVG); scale 12/14/16/20/28/56/80.
+//   space   - 8px grid; panel padding 40, card padding 24.
+//   motion  - 400ms ease-out entrances, short staggers, only status/flow elements loop,
+//             everything respects prefers-reduced-motion.
 
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, mkdtempSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
-const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets');
-mkdirSync(OUT, { recursive: true });
+const SCRIPTS = dirname(fileURLToPath(import.meta.url));
+const OUT = join(SCRIPTS, '..', 'assets');
+const METRICS = JSON.parse(readFileSync(join(SCRIPTS, 'fonts', 'metrics.json'), 'utf8'));
 
-// ---------- DATA ----------
-const STATS = [
-  { prefix: '~', value: 80, suffix: '%', label: 'less manual research time', from: 'AI regulatory dashboard · NexAssure AI' },
-  { value: 1000, suffix: '+', label: 'people using software I shipped', from: 'Mobile app + web · Acecard' },
-  { value: 200, suffix: '+', label: 'issues fixed across the stack', from: 'Go backend · React Native · web · Acecard' },
-  { value: 1000, suffix: '+', label: 'legal records scraped + extracted', from: 'Python pipelines · NexAssure AI' },
-  { value: 20, suffix: '+', label: 'global regions in one AI dashboard', from: 'LLM via OpenRouter · NexAssure AI' },
-  { value: 25, suffix: '+', label: 'REST endpoints, JWT + RBAC', from: 'Production e-commerce · ClipBord' },
-];
+// ============================== TOKENS ==============================
+const THEMES = {
+  light: {
+    surface: '#FAFAFB', inset: '#F3F4F6', border: '#E4E7EB', borderStrong: '#CDD2D9',
+    text: '#0F1115', text2: '#4B5462', text3: '#646D7A', accent: '#C2410C', onAccent: '#FFFFFF',
+  },
+  dark: {
+    surface: '#11161D', inset: '#0B0F14', border: '#252C36', borderStrong: '#36404C',
+    text: '#E6EAF0', text2: '#A6AFBC', text3: '#7F8999', accent: '#FF8A5B', onAccent: '#1A0B04',
+  },
+};
+
+const TYPE = {
+  hero:    { f: 'sans', w: 600, size: 56, ls: -0.035 },
+  metricL: { f: 'sans', w: 600, size: 80, ls: -0.04 },
+  metric:  { f: 'sans', w: 600, size: 32, ls: -0.02 },
+  h2:      { f: 'sans', w: 600, size: 28, ls: -0.02 },
+  h3:      { f: 'sans', w: 600, size: 20, ls: -0.01 },
+  lead:    { f: 'sans', w: 400, size: 20, ls: -0.01 },
+  body:    { f: 'sans', w: 400, size: 16, ls: 0 },
+  sm:      { f: 'sans', w: 400, size: 14, ls: 0 },
+  smStrong:{ f: 'sans', w: 600, size: 14, ls: 0 },
+  xs:      { f: 'sans', w: 400, size: 12, ls: 0 },
+  caption: { f: 'mono', w: 400, size: 12, ls: 0.08, upper: true },
+  captionStrong: { f: 'mono', w: 500, size: 12, ls: 0.08, upper: true },
+  code:    { f: 'mono', w: 400, size: 13, ls: 0 },
+  codeStrong: { f: 'mono', w: 500, size: 13, ls: 0 },
+};
+
+const EASE_OUT = 'cubic-bezier(0,0,.2,1)';
+const PANEL_W = 880;
+const PAD = 40;
+
+// ============================== CONTENT ==============================
+const HERO = {
+  caption: 'AI full-stack engineer  ·  Bengaluru, India',
+  status: 'Available for internships',
+  name: 'Atharv Aggarwal',
+  lead: ['I build LLM apps, AI agents and automation pipelines,', 'and ship them to people who use them every day.'],
+  traceTitle: 'drape-ai  /  example agent run',
+  traceMeta: 'streamed over SSE',
+  prompt: 'drape-ai run "linen shirt, size M, under ₹2,000"',
+  trace: [
+    ['search_catalog', 'RAG over ChromaDB', '12 matches'],
+    ['negotiate', 'size · colour · budget', '3 candidates'],
+    ['guard.spend_limit', '₹1,799 ≤ ₹2,000', 'pass'],
+    ['guard.live_stock', 'inventory check', 'in stock'],
+    ['guard.idempotency', 'payment key is unique', 'pass'],
+    ['create_payment', 'Razorpay order + link', 'ready'],
+  ],
+};
+
+const IMPACT = {
+  primary: { caption: 'Regulatory research, NexAssure AI', prefix: '~', value: 80, suffix: '%',
+    label: 'less manual processing time', before: 'Manual lookups', after: 'With the AI dashboard', ratio: 0.2 },
+  grid: [
+    { value: 1000, suffix: '+', label: 'people using an app I helped ship', from: 'Acecard' },
+    { value: 200, suffix: '+', label: 'issues fixed across Go, React Native and web', from: 'Acecard' },
+    { value: 1000, suffix: '+', label: 'legal records scraped and structured', from: 'NexAssure AI' },
+    { value: 20, suffix: '+', label: 'global regions in one LLM dashboard', from: 'NexAssure AI' },
+  ],
+};
+
+const MONTHS = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan'];
+const NOW = 8 + 15 / 31; // months since 1 Apr 2026; update when you rebuild
+const EXPERIENCE = {
+  roles: [
+    { name: 'NexAssure AI', role: 'Full Stack AI Intern', from: 0, to: NOW, current: true },
+    { name: 'Acecard', role: 'Software Development Engineer', from: 2, to: 4 },
+  ],
+  builds: [
+    { name: 'RAG PDF Assistant', at: 3.4, label: 'left' },
+    { name: 'Drape AI', at: 5.3, label: 'below' },
+    { name: 'ClipBord', at: 5.6, label: 'right' },
+  ],
+};
+
+const PIPELINE = {
+  caption: 'NexAssure AI  ·  regulatory research dashboard',
+  stages: [
+    ['Sources', 'legal portals'],
+    ['Scrapers', 'Python'],
+    ['Extraction', '1,000+ records'],
+    ['LLM research', 'via OpenRouter'],
+    ['Query engine', 'region · domain'],
+    ['Reports', 'Excel, 20+ regions'],
+  ],
+  result: 'Manual compliance lookups became one filterable dashboard, used daily across the company.',
+};
 
 const CARDS = [
-  {
-    file: 'card-drape.svg', kicker: 'MULTI-AGENT AI', title: 'Drape AI · Agentic Commerce',
-    tagline: 'AI shopping agents that negotiate budget, size and colour live',
-    bullets: [
-      'LLM function-calling agents + RAG product search (ChromaDB)',
-      'Razorpay orders, payment links, webhook-based settlement',
-      'Guardrails: spend limits, live stock, idempotent payments',
-    ],
-    chips: ['React 19', 'FastAPI', 'SSE', 'ChromaDB', 'OpenAI', 'Razorpay'],
-    status: 'LIVE',
-  },
-  {
-    file: 'card-clipbord.svg', kicker: 'PRODUCTION E-COMMERCE', title: 'ClipBord',
-    tagline: 'A real store, built like one: clipbord.in',
-    bullets: [
-      '25+ REST endpoints on strict MVC: routes → services → models',
-      'JWT auth + role-based access control',
-      'bcrypt, helmet, CSRF guards, validation middleware',
-    ],
-    chips: ['Node.js', 'Express', 'MongoDB', 'React', 'Vite', 'JWT'],
-    status: 'LIVE',
-  },
-  {
-    file: 'card-rag.svg', kicker: 'RAG', title: 'Conversational PDF Assistant',
-    tagline: 'Upload PDFs, ask questions, get answers with citations',
-    bullets: [
-      'FAISS semantic retrieval feeding OpenAI GPT',
-      'Chat-history-aware prompting (conversational memory)',
-      'Inline source citations; deployed on Render + Vercel',
-    ],
-    chips: ['React', 'FastAPI', 'FAISS', 'OpenAI GPT'],
-    status: 'DEPLOYED',
-  },
-  {
-    file: 'card-auditor.svg', kicker: 'AI PRODUCTIVITY', title: 'Knowledge Auditor',
-    tagline: 'AI that files your bookmarks under the right project',
-    bullets: [
-      'Gemini auto-maps saved links to projects and tasks',
-      'Auto-fetched metadata, drag-and-drop linking',
-      'Supabase auth + storage, onboarding tutorial',
-    ],
-    chips: ['React', 'Supabase', 'Gemini', 'Vercel'],
-    status: 'LIVE',
-  },
+  { file: 'card-drape', kind: 'Multi-agent AI', link: 'Live', title: 'Drape AI',
+    desc: 'Shopping agents that negotiate size, colour and budget.',
+    points: ['Function-calling agents with RAG on ChromaDB', 'Razorpay orders, payment links and webhooks', 'Guardrails: spend limits, live stock, idempotency'],
+    stack: ['React 19', 'FastAPI', 'SSE', 'ChromaDB', 'Razorpay'] },
+  { file: 'card-clipbord', kind: 'Production e-commerce', link: 'clipbord.in', title: 'ClipBord',
+    desc: 'A real store, built secure by default and layered to grow.',
+    points: ['25+ REST endpoints on strict MVC layers', 'JWT auth with role-based access control', 'bcrypt, helmet, CSRF guards, validation'],
+    stack: ['Node.js', 'Express', 'MongoDB', 'React', 'Vite'] },
+  { file: 'card-rag', kind: 'Retrieval', link: 'Portfolio', title: 'Conversational PDF Assistant',
+    desc: 'Ask your PDFs anything, get answers with sources.',
+    points: ['FAISS semantic retrieval feeding GPT', 'Conversational memory across turns', 'Inline citations, deployed on Render + Vercel'],
+    stack: ['React', 'FastAPI', 'FAISS', 'OpenAI'] },
+  { file: 'card-auditor', kind: 'AI productivity', link: 'Live', title: 'Knowledge Auditor',
+    desc: 'Files your saved links under the right project for you.',
+    points: ['Gemini maps bookmarks to projects and tasks', 'Auto-fetched metadata, drag-and-drop linking', 'Supabase auth and storage'],
+    stack: ['React', 'Supabase', 'Gemini', 'Vercel'] },
 ];
 
-// ---------- THEME ----------
-const C = {
-  bg: '#0B0D12', card: '#11141B', line: '#232838', text: '#E8EAF2', muted: '#8A90A6', dim: '#565C72',
-  blue: '#0368FF', purple: '#8D30FF', pink: '#FF4FBA', red: '#FF2B6E', green: '#2BD576',
+const STACK = [
+  { title: 'Languages', items: ['Python', 'JavaScript', 'Go', 'Java', 'SQL'] },
+  { title: 'Frontend', items: ['React', 'React Native', 'Vite', 'Tailwind CSS'] },
+  { title: 'Backend', items: ['Node.js', 'Express', 'FastAPI', 'REST APIs', 'JWT + RBAC'] },
+  { title: 'AI / LLM', focus: true, items: ['LangChain', 'LangGraph', 'Multi-agent systems', 'Function calling', 'RAG pipelines', 'FAISS · ChromaDB', 'OpenRouter'] },
+  { title: 'Data + infra', items: ['PostgreSQL', 'Supabase', 'MongoDB', 'Vercel', 'Render', 'Railway', 'Git'] },
+];
+
+const SECTIONS = [
+  ['01', 'Impact', 'numbers from real work'],
+  ['02', 'Experience', 'Apr 2026 to now'],
+  ['03', 'How I build pipelines', 'NexAssure AI'],
+  ['04', 'Selected work', '4 projects'],
+  ['05', 'Stack', 'what I reach for'],
+];
+
+const CONTACT = {
+  title: 'Looking for an SDE or AI internship.',
+  body: 'Bengaluru in-office or hybrid, or remote. I can start immediately.',
+  email: 'aggarwal.atharv15@gmail.com',
 };
-const SANS = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif";
-const MONO = "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-const gradDefs = (id = 'g') => `
-  <linearGradient id="${id}" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stop-color="${C.blue}"/><stop offset=".35" stop-color="${C.purple}"/>
-    <stop offset=".7" stop-color="${C.pink}"/><stop offset="1" stop-color="${C.red}"/>
-  </linearGradient>`;
+const BUTTONS = [
+  { file: 'btn-portfolio', label: 'Portfolio', primary: true },
+  { file: 'btn-linkedin', label: 'LinkedIn' },
+  { file: 'btn-email', label: 'Email' },
+];
 
-const shell = (w, h, defs, body, css = '') => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img">
-<defs>${defs}
-  <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
-    <path d="M28 0H0V28" fill="none" stroke="#ffffff" stroke-opacity=".035"/>
-  </pattern>
-</defs>
-<style>
-  .sans{${SANS}} .mono{${MONO}}
-  .up{animation:up .8s cubic-bezier(.2,.8,.2,1) both}
-  @keyframes up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
-  ${css}
-</style>
-<rect width="${w}" height="${h}" rx="18" fill="${C.bg}"/>
-<rect width="${w}" height="${h}" rx="18" fill="url(#grid)"/>
-<rect x=".5" y=".5" width="${w - 1}" height="${h - 1}" rx="17.5" fill="none" stroke="${C.line}"/>
+// ============================== PRIMITIVES ==============================
+const GLYPHS = new Set();
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const fontKey = (st) => `${st.f}${st.w}`;
+const hasGlyph = (st, ch) => ch in METRICS[fontKey(st)];
+const r = (n, d = 1) => Number(n.toFixed(d));
+const delay = (ms) => `animation-delay:${Math.round(ms)}ms`;
+const fmt = (n) => n.toLocaleString('en-US');
+
+function measure(str, st) {
+  const s = st.upper ? str.toUpperCase() : str;
+  let w = 0;
+  for (const ch of s) w += (METRICS[fontKey(st)][ch] ?? METRICS.sans400[ch] ?? 0.6) * st.size;
+  return w + (st.ls || 0) * st.size * Math.max(0, [...s].length - 1);
+}
+
+function wrap(str, st, maxW) {
+  const lines = [];
+  let cur = '';
+  for (const w of str.split(' ')) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (measure(next, st) > maxW && cur) { lines.push(cur); cur = w; } else cur = next;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+const FAMILY = { sans: "Geist,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif", mono: "'Geist Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" };
+
+// Glyphs missing from Geist Mono fall back to Geist Sans inside a tspan.
+function runs(str, st) {
+  const s = st.upper ? str.toUpperCase() : str;
+  for (const ch of s) GLYPHS.add(ch);
+  if (st.f !== 'mono') return esc(s);
+  let out = '', buf = '';
+  for (const ch of s) {
+    if (hasGlyph(st, ch) || ch === ' ') buf += ch;
+    else { out += esc(buf) + `<tspan font-family="${FAMILY.sans}" font-weight="400">${esc(ch)}</tspan>`; buf = ''; }
+  }
+  return out + esc(buf);
+}
+
+function text(x, y, str, st, fill, opt = {}) {
+  const attrs = [
+    `x="${r(x)}"`, `y="${r(y)}"`, `font-family="${FAMILY[st.f]}"`, `font-weight="${st.w}"`, `font-size="${st.size}"`,
+    st.ls ? `letter-spacing="${r(st.ls * st.size, 2)}"` : '', `fill="${fill}"`,
+    opt.anchor ? `text-anchor="${opt.anchor}"` : '', opt.cls ? `class="${opt.cls}"` : '',
+    opt.style ? `style="${opt.style}"` : '',
+  ].filter(Boolean).join(' ');
+  return `<text ${attrs} xml:space="preserve">${runs(str, st)}</text>`;
+}
+
+// Count-up number: short ease-out run of frames; the final value stays. Reduced motion shows only the final value.
+function countUp(x, y, n, st, fill, startMs, durMs = 600, anchor) {
+  const frames = 14;
+  let out = '';
+  for (let i = 0; i < frames; i++) {
+    const t = i / frames, v = Math.round(n.value * (1 - Math.pow(1 - t, 3)));
+    out += text(x, y, `${n.prefix || ''}${fmt(v)}${n.suffix || ''}`, st, fill,
+      { anchor, cls: 'f', style: `animation:on ${Math.round(durMs / frames)}ms linear ${Math.round(startMs + t * durMs)}ms` });
+  }
+  out += text(x, y, `${n.prefix || ''}${fmt(n.value)}${n.suffix || ''}`, st, fill,
+    { anchor, style: `animation:show 1ms linear ${Math.round(startMs + durMs)}ms both` });
+  return out;
+}
+
+const BASE_CSS = `
+.in{animation:in 400ms ${EASE_OUT} both}
+.fade{animation:fade 400ms ${EASE_OUT} both}
+.grow{transform-box:fill-box;transform-origin:left center;animation:grow 700ms cubic-bezier(.2,0,0,1) both}
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.blink{animation:blink 1.1s steps(1) infinite}
+.f{opacity:0}
+@keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes grow{from{transform:scaleX(0)}to{transform:none}}
+@keyframes pulse{50%{opacity:.3}}
+@keyframes blink{50%{opacity:0}}
+@keyframes on{from,to{opacity:1}}
+@keyframes show{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.f{display:none}}`;
+
+let FONT_CSS = '';
+const svgDoc = (w, h, body, css = '', title = '') => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" role="img" aria-label="${esc(title)}">
+<style>${FONT_CSS}${BASE_CSS}${css}</style>
 ${body}
 </svg>
 `;
+const panel = (th, w, h) => `<rect x=".5" y=".5" width="${w - 1}" height="${h - 1}" rx="12" fill="${th.surface}" stroke="${th.border}"/>`;
 
-const write = (name, svg) => { writeFileSync(join(OUT, name), svg); console.log('wrote assets/' + name); };
+// ============================== COMPONENTS ==============================
+function hero(th) {
+  const W = PANEL_W, H = 524;
+  let b = panel(th, W, H);
+  b += text(PAD, 56, HERO.caption, TYPE.caption, th.text3, { cls: 'fade' });
+  const sx = W - PAD - measure(HERO.status, TYPE.smStrong);
+  b += `<g class="fade" style="${delay(80)}"><circle cx="${r(sx - 14)}" cy="51.5" r="4" fill="${th.accent}" class="pulse"/>${text(sx, 56, HERO.status, TYPE.smStrong, th.text)}</g>`;
+  b += text(PAD - 2, 128, HERO.name, TYPE.hero, th.text, { cls: 'in', style: delay(120) });
+  HERO.lead.forEach((l, i) => { b += text(PAD, 170 + i * 28, l, TYPE.lead, th.text2, { cls: 'in', style: delay(200 + i * 40) }); });
 
-// ---------- HERO ----------
-function hero() {
-  const W = 1200, H = 340, cx = 930, cy = 170;
-  const nodes = [
-    ['agents', 930, 48], ['RAG', 1052, 108], ['tools', 1052, 232],
-    ['APIs', 930, 292], ['UI', 808, 232], ['data', 808, 108],
-  ];
-  const edges = nodes.map(([, x, y]) =>
-    `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${C.line}" stroke-width="1.5"/>`).join('');
-  const ring = nodes.map(([, x, y], i) => {
-    const [, nx, ny] = nodes[(i + 1) % nodes.length];
-    return `<line x1="${x}" y1="${y}" x2="${nx}" y2="${ny}" stroke="${C.line}" stroke-dasharray="3 6"/>`;
-  }).join('');
-  const pulses = nodes.map(([, x, y], i) => {
-    const out = i % 2 === 0;
-    const path = out ? `M${cx},${cy} L${x},${y}` : `M${x},${y} L${cx},${cy}`;
-    const col = [C.blue, C.purple, C.pink, C.red, C.purple, C.blue][i];
-    return `<circle r="4" fill="${col}" filter="url(#glow)">
-      <animateMotion dur="2.4s" begin="${(i * 0.4).toFixed(1)}s" repeatCount="indefinite" path="${path}"/>
-      <animate attributeName="opacity" values="0;1;1;0" dur="2.4s" begin="${(i * 0.4).toFixed(1)}s" repeatCount="indefinite"/>
-    </circle>`;
-  }).join('');
-  const nodeEls = nodes.map(([label, x, y], i) => `
-    <g class="node" style="animation-delay:${0.6 + i * 0.12}s">
-      <rect x="${x - 40}" y="${y - 15}" width="80" height="30" rx="15" fill="${C.card}" stroke="${C.line}"/>
-      <text x="${x}" y="${y + 5}" text-anchor="middle" class="mono" font-size="13" fill="${C.text}">${label}</text>
-    </g>`).join('');
-
-  const defs = `${gradDefs()}
-  <radialGradient id="blobA"><stop offset="0" stop-color="${C.purple}" stop-opacity=".35"/><stop offset="1" stop-color="${C.purple}" stop-opacity="0"/></radialGradient>
-  <radialGradient id="blobB"><stop offset="0" stop-color="${C.blue}" stop-opacity=".30"/><stop offset="1" stop-color="${C.blue}" stop-opacity="0"/></radialGradient>
-  <filter id="glow" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
-
-  const css = `
-  .node{animation:pop .6s cubic-bezier(.2,.8,.2,1) both; transform-box:fill-box; transform-origin:center}
-  @keyframes pop{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
-  .cursor{animation:blink 1s steps(1) infinite} @keyframes blink{50%{opacity:0}}
-  .dot{animation:ping 1.8s ease-out infinite; transform-box:fill-box; transform-origin:center}
-  @keyframes ping{0%{transform:scale(1);opacity:.8}100%{transform:scale(3.2);opacity:0}}`;
-
-  const body = `
-  <circle cx="300" cy="60" r="260" fill="url(#blobA)"><animate attributeName="cx" values="300;380;300" dur="14s" repeatCount="indefinite"/></circle>
-  <circle cx="900" cy="300" r="280" fill="url(#blobB)"><animate attributeName="cy" values="300;240;300" dur="12s" repeatCount="indefinite"/></circle>
-
-  <clipPath id="typeclip"><rect x="56" y="44" height="28" width="0"><animate attributeName="width" from="0" to="250" begin=".2s" dur="1.2s" fill="freeze"/></rect></clipPath>
-  <text x="56" y="64" class="mono" font-size="16" fill="${C.muted}" clip-path="url(#typeclip)">~/atharv <tspan fill="${C.pink}">$</tspan> whoami</text>
-
-  <text x="54" y="134" class="sans up" style="animation-delay:.9s" font-size="60" font-weight="800" fill="${C.text}" letter-spacing="-1.5">Atharv Aggarwal</text>
-  <text x="56" y="178" class="sans up" style="animation-delay:1.1s" font-size="24" font-weight="600" fill="url(#g)">AI-integrated full-stack developer</text>
-  <text x="56" y="212" class="sans up" style="animation-delay:1.3s" font-size="17" fill="${C.muted}">LLM apps · AI agents · automation pipelines that ship</text>
-
-  <g class="up" style="animation-delay:1.6s">
-    <rect x="56" y="246" width="404" height="40" rx="20" fill="${C.card}" stroke="${C.line}"/>
-    <circle class="dot" cx="80" cy="266" r="5" fill="${C.green}"/>
-    <circle cx="80" cy="266" r="5" fill="${C.green}"/>
-    <text x="96" y="271" class="mono" font-size="14" fill="${C.text}">open to SDE / AI internships<tspan fill="${C.muted}"> · Bengaluru</tspan></text>
-  </g>
-  <rect class="cursor" x="468" y="252" width="10" height="28" rx="2" fill="${C.pink}"/>
-
-  <g>
-    <circle cx="${cx}" cy="${cy}" r="150" fill="none" stroke="${C.line}" stroke-dasharray="2 10">
-      <animateTransform attributeName="transform" type="rotate" from="0 ${cx} ${cy}" to="360 ${cx} ${cy}" dur="40s" repeatCount="indefinite"/>
-    </circle>
-    ${ring}${edges}${pulses}
-    <circle cx="${cx}" cy="${cy}" r="44" fill="none" stroke="url(#g)" stroke-width="2" opacity=".6">
-      <animate attributeName="r" values="44;60;44" dur="3s" repeatCount="indefinite"/>
-      <animate attributeName="opacity" values=".6;0;.6" dur="3s" repeatCount="indefinite"/>
-    </circle>
-    <circle cx="${cx}" cy="${cy}" r="40" fill="${C.card}" stroke="url(#g)" stroke-width="2.5"/>
-    <text x="${cx}" y="${cy + 6}" text-anchor="middle" class="mono" font-size="17" font-weight="700" fill="${C.text}">LLM</text>
-    ${nodeEls}
+  const wx = PAD, wy = 248, ww = W - 2 * PAD, wh = 236, lh = 22;
+  b += `<g class="in" style="${delay(320)}">
+    <rect x="${wx + .5}" y="${wy + .5}" width="${ww - 1}" height="${wh - 1}" rx="8" fill="${th.inset}" stroke="${th.border}"/>
+    <line x1="${wx}" y1="${wy + 36}" x2="${wx + ww}" y2="${wy + 36}" stroke="${th.border}"/>
+    ${text(wx + 20, wy + 23, HERO.traceTitle, TYPE.caption, th.text3)}
+    ${text(wx + ww - 20, wy + 23, HERO.traceMeta, TYPE.caption, th.text3, { anchor: 'end' })}
   </g>`;
-  write('hero.svg', shell(W, H, defs, body, css));
-}
-
-// ---------- STATS (count-up numbers) ----------
-function fmt(n) { return n.toLocaleString('en-US'); }
-function counter(x, y, s, startDelay) {
-  const frames = 18, dur = 1.4;
-  const out = [];
-  for (let i = 0; i <= frames; i++) {
-    const t = i / frames;
-    const eased = 1 - Math.pow(1 - t, 3);
-    const v = i === frames ? s.value : Math.round(s.value * eased);
-    const text = `${s.prefix || ''}${fmt(v)}${s.suffix || ''}`;
-    const on = (startDelay + dur * t).toFixed(3);
-    const off = (startDelay + dur * ((i + 1) / frames)).toFixed(3);
-    const last = i === frames;
-    out.push(`<text x="${x}" y="${y}" class="sans" font-size="46" font-weight="800" fill="url(#g)" opacity="0" letter-spacing="-1">${esc(text)}<set attributeName="opacity" to="1" begin="${on}s" fill="freeze"/>${last ? '' : `<set attributeName="opacity" to="0" begin="${off}s" fill="freeze"/>`}</text>`);
-  }
-  return out.join('\n');
-}
-function stats() {
-  const W = 1200, cols = 3, tw = 373, th = 132, gap = 16, pad = 24, top = 64;
-  const H = top + 2 * th + gap + pad;
-  const tiles = STATS.map((s, i) => {
-    const col = i % cols, row = Math.floor(i / cols);
-    const x = pad + col * (tw + gap), y = top + row * (th + gap);
-    const d = 0.3 + i * 0.18;
-    return `
-    <g class="up" style="animation-delay:${d}s">
-      <rect x="${x}" y="${y}" width="${tw}" height="${th}" rx="14" fill="${C.card}" stroke="${C.line}"/>
-      ${counter(x + 22, y + 58, s, d + 0.2)}
-      <text x="${x + 22}" y="${y + 88}" class="sans" font-size="16" font-weight="600" fill="${C.text}">${esc(s.label)}</text>
-      <text x="${x + 22}" y="${y + 112}" class="mono" font-size="12" fill="${C.muted}">${esc(s.from)}</text>
-      <rect x="${x + 22}" y="${y + th - 8}" width="0" height="3" rx="1.5" fill="url(#g)">
-        <animate attributeName="width" from="0" to="${tw - 44}" begin="${(d + 0.2).toFixed(2)}s" dur="1.4s" fill="freeze" calcMode="spline" keySplines=".2 .8 .2 1"/>
-      </rect>
+  const c1 = wx + 20, c2 = wx + 220, c3 = wx + ww - 20;
+  let y = wy + 62;
+  b += `<g class="fade" style="${delay(420)}">${text(c1, y, '$', TYPE.code, th.text3)}${text(c1 + 18, y, HERO.prompt, TYPE.code, th.text)}</g>`;
+  HERO.trace.forEach(([step, detail, res], i) => {
+    y += lh;
+    const last = i === HERO.trace.length - 1;
+    b += `<g class="fade" style="${delay(560 + i * 140)}">
+      ${text(c1 + 18, y, step, TYPE.code, th.text)}
+      ${text(c2, y, detail, TYPE.code, th.text3)}
+      ${text(c3, y, res, last ? TYPE.codeStrong : TYPE.code, last ? th.accent : th.text2, { anchor: 'end' })}
     </g>`;
-  }).join('');
-  const body = `
-  <text x="${pad}" y="40" class="mono" font-size="14" fill="${C.muted}"><tspan fill="${C.pink}">$</tspan> atharv --impact <tspan fill="${C.dim}"># numbers from real internships + shipped products</tspan></text>
-  ${tiles}`;
-  write('stats.svg', shell(W, H, gradDefs(), body));
+  });
+  y += lh;
+  b += `<g class="fade" style="${delay(560 + HERO.trace.length * 140)}">${text(c1, y, '$', TYPE.code, th.text3)}<rect x="${c1 + 18}" y="${y - 11}" width="8" height="14" fill="${th.text2}" class="blink"/></g>`;
+  return { w: W, h: H, body: b, title: `${HERO.name}. ${HERO.lead.join(' ')}` };
 }
 
-// ---------- TIMELINE ----------
-function timeline() {
-  const W = 1200, H = 290, x0 = 150, x1 = 1150, months = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan'];
-  const step = (x1 - x0) / (months.length - 1);
-  const X = (m) => x0 + m * step; // m = months since 1 Apr 2026
-  const now = X(8 + 13 / 31);
-  const axisY = 236;
-  const ticks = months.map((m, i) => `
-    <line x1="${X(i)}" y1="${axisY - 4}" x2="${X(i)}" y2="${axisY + 4}" stroke="${C.dim}"/>
-    <text x="${X(i)}" y="${axisY + 24}" text-anchor="middle" class="mono" font-size="12" fill="${C.muted}">${m}</text>`).join('');
-  const bar = (label, sub, a, b, y, fill, d, live) => `
-    <g class="up" style="animation-delay:${d}s">
-      <rect x="${X(a)}" y="${y}" width="0" height="40" rx="10" fill="${fill}" opacity=".9">
-        <animate attributeName="width" from="0" to="${(X(b) - X(a)).toFixed(1)}" begin="${d}s" dur="1.1s" fill="freeze" calcMode="spline" keySplines=".2 .8 .2 1"/>
-      </rect>
-      <text x="${X(a) + 14}" y="${y + 25}" class="sans" font-size="15" font-weight="700" fill="#fff">${esc(label)}<tspan font-weight="400" fill="#ffffffcc"> ${esc(sub)}</tspan></text>
-      ${live ? `<circle cx="${X(b)}" cy="${y + 20}" r="6" fill="${C.green}"><animate attributeName="r" values="6;10;6" dur="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" values="1;.4;1" dur="1.6s" repeatCount="indefinite"/></circle>` : ''}
+function button(th, { label, primary }) {
+  const st = TYPE.smStrong, arrow = '↗';
+  const lw = measure(label, st);
+  const W = Math.ceil(lw + 8 + measure(arrow, TYPE.sm) + 32), H = 40;
+  const fg = primary ? th.onAccent : th.text;
+  const bg = `<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="8" fill="${primary ? th.accent : th.surface}" stroke="${primary ? th.accent : th.borderStrong}"/>`;
+  return { w: W, h: H, body: `${bg}${text(16, 25, label, st, fg)}${text(16 + lw + 8, 25, arrow, TYPE.sm, primary ? fg : th.text3)}`, title: label };
+}
+
+function sectionHeader(th, [num, title, note]) {
+  const W = PANEL_W, H = 56, tx = 32;
+  const tw = measure(title, TYPE.h3), nw = measure(note, TYPE.caption);
+  let b = text(0, 38, num, TYPE.captionStrong, th.accent);
+  b += text(tx, 40, title, TYPE.h3, th.text);
+  b += `<line x1="${r(tx + tw + 16)}" y1="34.5" x2="${r(W - nw - 16)}" y2="34.5" stroke="${th.border}" class="grow"/>`;
+  b += text(W, 38, note, TYPE.caption, th.text3, { anchor: 'end' });
+  return { w: W, h: H, body: b, title: `${num} ${title}` };
+}
+
+function impact(th) {
+  const W = PANEL_W, H = 340, p = IMPACT.primary;
+  let b = panel(th, W, H);
+  b += text(PAD, 64, p.caption, TYPE.caption, th.text3, { cls: 'fade' });
+  b += countUp(PAD - 3, 148, p, TYPE.metricL, th.accent, 150, 700);
+  b += text(PAD, 182, p.label, TYPE.body, th.text, { cls: 'fade', style: delay(200) });
+  const bw = 340, bx = PAD;
+  b += `<g class="fade" style="${delay(300)}">${text(bx, 232, p.before, TYPE.sm, th.text2)}${text(bx + bw, 232, '100%', TYPE.code, th.text3, { anchor: 'end' })}</g>`;
+  b += `<rect x="${bx}" y="242" width="${bw}" height="8" rx="4" fill="${th.borderStrong}" class="grow" style="${delay(300)}"/>`;
+  b += `<g class="fade" style="${delay(400)}">${text(bx, 284, p.after, TYPE.sm, th.text2)}${text(bx + bw, 284, '~20%', TYPE.code, th.text3, { anchor: 'end' })}</g>`;
+  b += `<rect x="${bx}" y="294" width="${bw}" height="8" rx="4" fill="${th.border}"/>`;
+  b += `<rect x="${bx}" y="294" width="${bw * p.ratio}" height="8" rx="4" fill="${th.accent}" class="grow" style="${delay(500)}"/>`;
+
+  const gx = 460, cw = (W - PAD - gx) / 2, ch = 130, gy = 40;
+  b += `<line x1="${gx - 20}" y1="${PAD}" x2="${gx - 20}" y2="${H - PAD}" stroke="${th.border}"/>`;
+  b += `<line x1="${gx}" y1="${gy + ch}" x2="${W - PAD}" y2="${gy + ch}" stroke="${th.border}"/>`;
+  b += `<line x1="${gx + cw}" y1="${gy}" x2="${gx + cw}" y2="${gy + 2 * ch}" stroke="${th.border}"/>`;
+  IMPACT.grid.forEach((m, i) => {
+    const cx = gx + (i % 2) * cw + (i % 2 ? 24 : 0), cy = gy + Math.floor(i / 2) * ch;
+    const d = 250 + i * 60;
+    b += countUp(cx - 1, cy + 50, m, TYPE.metric, th.text, d, 600);
+    const lines = wrap(m.label, TYPE.sm, cw - 32);
+    b += `<g class="fade" style="${delay(d + 100)}">`;
+    lines.forEach((l, j) => { b += text(cx, cy + 78 + j * 20, l, TYPE.sm, th.text2); });
+    b += text(cx, cy + 78 + lines.length * 20 + 6, m.from, TYPE.caption, th.text3);
+    b += '</g>';
+  });
+  return { w: W, h: H, body: b, title: `~80% less manual processing time; ${IMPACT.grid.map((m) => `${fmt(m.value)}${m.suffix} ${m.label}`).join('; ')}` };
+}
+
+function experience(th) {
+  const W = PANEL_W, H = 300;
+  const x0 = 272, x1 = W - PAD, step = (x1 - x0) / (MONTHS.length - 1);
+  const X = (m) => x0 + m * step;
+  const rows = [80, 148, 216], top = 44, bottom = 244;
+  let b = panel(th, W, H);
+  MONTHS.forEach((m, i) => {
+    b += `<line x1="${r(X(i))}" y1="${top}" x2="${r(X(i))}" y2="${bottom}" stroke="${th.border}"${i ? ' stroke-dasharray="2 4"' : ''}/>`;
+    b += text(X(i), 272, m, TYPE.caption, th.text3, { anchor: i === MONTHS.length - 1 ? 'end' : i ? 'middle' : 'start' });
+  });
+  EXPERIENCE.roles.forEach((ro, i) => {
+    const y = rows[i];
+    b += `<g class="fade" style="${delay(i * 80)}">${text(PAD, y, ro.name, TYPE.smStrong, th.text)}${text(PAD, y + 20, ro.role, TYPE.xs, th.text3)}</g>`;
+    const bx = X(ro.from), bw = X(ro.to) - bx;
+    b += `<rect x="${r(bx)}" y="${y + 2}" width="${r(bw)}" height="8" rx="4" fill="${ro.current ? th.accent : th.text3}" class="grow" style="${delay(150 + i * 120)}"/>`;
+    if (ro.current) b += `<circle cx="${r(X(ro.to))}" cy="${y + 6}" r="8" fill="none" stroke="${th.accent}" class="pulse"/>`;
+  });
+  b += `<g class="fade" style="${delay(160)}">${text(PAD, rows[2], 'Builds', TYPE.smStrong, th.text)}${text(PAD, rows[2] + 20, 'Shipped side projects', TYPE.xs, th.text3)}</g>`;
+  b += `<line x1="${x0}" y1="${rows[2] + 6}" x2="${r(X(NOW))}" y2="${rows[2] + 6}" stroke="${th.borderStrong}"/>`;
+  EXPERIENCE.builds.forEach((bd, i) => {
+    const x = X(bd.at), y = rows[2] + 6;
+    b += `<g class="fade" style="${delay(450 + i * 80)}"><circle cx="${r(x)}" cy="${y}" r="5" fill="${th.surface}" stroke="${th.text2}" stroke-width="2"/>`;
+    b += bd.label === 'below' ? text(x, y + 24, bd.name, TYPE.xs, th.text2, { anchor: 'middle' })
+      : bd.label === 'left' ? text(x - 12, y + 4, bd.name, TYPE.xs, th.text2, { anchor: 'end' }) : text(x + 12, y + 4, bd.name, TYPE.xs, th.text2);
+    b += '</g>';
+  });
+  b += `<g class="fade" style="${delay(700)}"><line x1="${r(X(NOW))}" y1="${top}" x2="${r(X(NOW))}" y2="${bottom}" stroke="${th.text3}"/>${text(X(NOW), top - 8, 'now', TYPE.caption, th.text3, { anchor: 'middle' })}</g>`;
+  return { w: W, h: H, body: b, title: 'Timeline: NexAssure AI Apr 2026 to now; Acecard Jun to Jul 2026; RAG PDF Assistant Jul; Drape AI and ClipBord Sep' };
+}
+
+function pipeline(th) {
+  const W = PANEL_W, H = 236, n = PIPELINE.stages.length, col = (W - 2 * PAD) / n;
+  const cx = (i) => PAD + col * i + col / 2, ly = 108;
+  let b = panel(th, W, H);
+  b += text(PAD, 56, PIPELINE.caption, TYPE.caption, th.text3, { cls: 'fade' });
+  b += `<line x1="${cx(0)}" y1="${ly}" x2="${cx(n - 1)}" y2="${ly}" stroke="${th.border}" stroke-width="2"/>`;
+  b += `<line x1="${cx(0)}" y1="${ly}" x2="${cx(n - 1)}" y2="${ly}" stroke="${th.text3}" stroke-width="2" class="grow" style="${delay(100)}"/>`;
+  const travel = cx(n - 1) - cx(0) - 24;
+  b += `<rect x="${cx(0)}" y="${ly - 2}" width="24" height="4" rx="2" fill="${th.accent}" class="packet"/>`;
+  PIPELINE.stages.forEach(([t, s], i) => {
+    const x = cx(i);
+    b += `<g class="in" style="${delay(150 + i * 60)}">
+      ${text(x, 84, String(i + 1).padStart(2, '0'), TYPE.caption, th.text3, { anchor: 'middle' })}
+      <circle cx="${r(x)}" cy="${ly}" r="6" fill="${th.surface}" stroke="${th.text2}" stroke-width="2"/>
+      ${text(x, 144, t, TYPE.smStrong, th.text, { anchor: 'middle' })}
+      ${text(x, 164, s, TYPE.xs, th.text3, { anchor: 'middle' })}
     </g>`;
-  const ms = (m, label, y, d, col) => `
-    <g class="up" style="animation-delay:${d}s">
-      <line x1="${X(m)}" y1="${y + 8}" x2="${X(m)}" y2="${axisY}" stroke="${col}" stroke-dasharray="2 4"/>
-      <circle cx="${X(m)}" cy="${y}" r="7" fill="${C.bg}" stroke="${col}" stroke-width="3"/>
-      <text x="${X(m) + 14}" y="${y + 5}" class="sans" font-size="14" fill="${C.text}">${esc(label)}</text>
-    </g>`;
-  const body = `
-  <text x="28" y="40" class="mono" font-size="14" fill="${C.muted}"><tspan fill="${C.pink}">$</tspan> git log --since=2026-04 --author=atharv --oneline</text>
-  <text x="28" y="94" class="mono" font-size="12" fill="${C.dim}">WORK</text>
-  <text x="28" y="188" class="mono" font-size="12" fill="${C.dim}">BUILDS</text>
-  <line x1="${x0}" y1="${axisY}" x2="${x1}" y2="${axisY}" stroke="${C.line}" stroke-width="2"/>
-  ${ticks}
-  ${bar('NexAssure AI', '· Full Stack AI Intern', 0, 8 + 13 / 31, 70, 'url(#g)', 0.2, true)}
-  ${bar('Acecard', '· SDE', 2, 4, 120, C.blue, 0.6, false)}
-  ${ms(3.4, 'RAG PDF Assistant', 182, 1.0, C.purple)}
-  ${ms(5.3, 'Drape AI', 170, 1.2, C.pink)}
-  ${ms(5.6, 'ClipBord', 200, 1.4, C.red)}
-  <g class="up" style="animation-delay:1.8s">
-    <line x1="${now}" y1="56" x2="${now}" y2="${axisY}" stroke="${C.green}" stroke-dasharray="4 4"/>
-    <text x="${now - 8}" y="182" text-anchor="end" class="mono" font-size="13" fill="${C.green}">now: open to internships →</text>
-  </g>`;
-  write('timeline.svg', shell(W, H, gradDefs(), body));
+  });
+  b += `<line x1="${PAD}" y1="186" x2="${W - PAD}" y2="186" stroke="${th.border}"/>`;
+  b += text(PAD, 212, PIPELINE.result, TYPE.sm, th.text2, { cls: 'fade', style: delay(600) });
+  const css = `.packet{animation:travel 2.8s linear 800ms infinite;opacity:0}@keyframes travel{from{transform:translateX(0);opacity:0}8%{opacity:1}92%{opacity:1}to{transform:translateX(${r(travel)}px);opacity:0}}`;
+  return { w: W, h: H, body: b, css, title: `Pipeline: ${PIPELINE.stages.map((s) => s.join(', ')).join(' to ')}. ${PIPELINE.result}` };
 }
 
-// ---------- PIPELINE ----------
-function pipeline() {
-  const W = 1200, H = 230, bw = 170, bh = 74, gap = 25, y = 92, x0 = 28;
-  const steps = [
-    ['Legal portals', 'source data'],
-    ['Python scrapers', 'crawl + fetch'],
-    ['Extraction', '1,000+ records'],
-    ['LLM research', 'via OpenRouter'],
-    ['Query engine', 'filter by region/domain'],
-    ['Excel reports', 'for 20+ regions'],
-  ];
-  const cols = [C.blue, C.blue, C.purple, C.purple, C.pink, C.red];
-  const boxes = steps.map(([t, s], i) => {
-    const x = x0 + i * (bw + gap);
-    return `
-    <g class="up" style="animation-delay:${0.2 + i * 0.15}s">
-      <rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="12" fill="${C.card}" stroke="${cols[i]}" stroke-opacity=".7"/>
-      <text x="${x + bw / 2}" y="${y + 32}" text-anchor="middle" class="sans" font-size="16" font-weight="700" fill="${C.text}">${esc(t)}</text>
-      <text x="${x + bw / 2}" y="${y + 54}" text-anchor="middle" class="mono" font-size="11" fill="${C.muted}">${esc(s)}</text>
-    </g>`;
-  }).join('');
-  const midY = y + bh / 2;
-  const path = `M${x0 + bw},${midY} H${x0 + 5 * (bw + gap)}`;
-  const arrows = steps.slice(0, -1).map((_, i) => {
-    const xa = x0 + i * (bw + gap) + bw, xb = xa + gap;
-    return `<line x1="${xa}" y1="${midY}" x2="${xb - 4}" y2="${midY}" stroke="${C.dim}" stroke-width="2"/><path d="M${xb - 8},${midY - 4} L${xb - 2},${midY} L${xb - 8},${midY + 4}" fill="none" stroke="${C.dim}" stroke-width="2"/>`;
-  }).join('');
-  // packets that travel the whole pipeline, hidden behind boxes (boxes drawn after)
-  const packets = [0, 1.1, 2.2].map((b) => `
-    <circle r="5" fill="url(#g)" filter="url(#glow)">
-      <animateMotion dur="3.3s" begin="${b}s" repeatCount="indefinite" path="${path}"/>
-    </circle>`).join('');
-  const defs = `${gradDefs()}<filter id="glow" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
-  const body = `
-  <text x="28" y="40" class="mono" font-size="14" fill="${C.muted}"><tspan fill="${C.pink}">$</tspan> cat pipeline.yml <tspan fill="${C.dim}"># AI regulatory research dashboard · NexAssure AI</tspan></text>
-  ${arrows}${packets}${boxes}
-  <text x="${W / 2}" y="${H - 26}" text-anchor="middle" class="sans up" style="animation-delay:1.4s" font-size="15" fill="${C.text}">Manual compliance lookups → one filterable dashboard · <tspan font-weight="700" fill="${C.green}">~80% less processing time</tspan>, used daily across the company</text>`;
-  write('pipeline.svg', shell(W, H, defs, body));
+// Cards are drawn 428 wide inside a 440 canvas, so two images at width 50% leave a 12px gutter.
+function card(th, c, i) {
+  const W = 440, CW = 428, H = 264, ox = i % 2 ? 12 : 0, p = 24;
+  const X = (x) => ox + x;
+  let b = `<rect x="${ox + .5}" y=".5" width="${CW - 1}" height="${H - 1}" rx="12" fill="${th.surface}" stroke="${th.border}"/>`;
+  b += text(X(p), 40, `${String(i + 1).padStart(2, '0')}  ·  ${c.kind}`, TYPE.caption, th.text3, { cls: 'fade' });
+  b += `<g class="fade" style="${delay(60)}">${text(X(CW - p - 14), 40, c.link, TYPE.xs, th.text2, { anchor: 'end' })}${text(X(CW - p), 40, '↗', TYPE.xs, th.text3, { anchor: 'end' })}</g>`;
+  b += text(X(p), 76, c.title, TYPE.h3, th.text, { cls: 'in', style: delay(80) });
+  const dl = wrap(c.desc, TYPE.sm, CW - 2 * p);
+  if (dl.length > 1) console.warn(`card ${c.title}: description wraps to ${dl.length} lines`);
+  dl.forEach((l, j) => { b += text(X(p), 104 + j * 20, l, TYPE.sm, th.text2, { cls: 'in', style: delay(120) }); });
+  const hr = 104 + dl.length * 20 + 6;
+  b += `<line x1="${X(p)}" y1="${hr}" x2="${X(CW - p)}" y2="${hr}" stroke="${th.border}"/>`;
+  c.points.forEach((pt, j) => {
+    const y = hr + 30 + j * 24;
+    b += `<g class="in" style="${delay(180 + j * 40)}"><rect x="${X(p)}" y="${y - 5}" width="6" height="2" rx="1" fill="${th.text3}"/>${text(X(p + 16), y, pt, TYPE.sm, th.text)}</g>`;
+  });
+  const stackLine = c.stack.join(' / ');
+  if (measure(stackLine, TYPE.code) > CW - 2 * p) console.warn(`card ${c.title}: stack line too wide`);
+  b += text(X(p), H - 26, stackLine, TYPE.code, th.text3, { cls: 'fade', style: delay(320) });
+  return { w: W, h: H, body: b, title: `${c.title}: ${c.desc} ${c.points.join('. ')}. Built with ${c.stack.join(', ')}.` };
 }
 
-// ---------- PROJECT CARDS ----------
-function card(c) {
-  const W = 580, H = 236;
-  let cx = 24;
-  const chips = c.chips.map((t) => {
-    const w = Math.round(t.length * 7.4 + 20);
-    const el = `<rect x="${cx}" y="188" width="${w}" height="26" rx="13" fill="${C.bg}" stroke="${C.line}"/><text x="${cx + w / 2}" y="205" text-anchor="middle" class="mono" font-size="12" fill="${C.muted}">${esc(t)}</text>`;
-    cx += w + 8;
-    return el;
-  }).join('');
-  const bullets = c.bullets.map((b, i) => `
-    <g class="up" style="animation-delay:${0.5 + i * 0.15}s">
-      <text x="24" y="${112 + i * 24}" class="mono" font-size="14" fill="${C.pink}">›</text>
-      <text x="42" y="${112 + i * 24}" class="sans" font-size="14" fill="${C.text}">${esc(b)}</text>
-    </g>`).join('');
-  const sw = c.status.length * 8.4 + 34;
-  const defs = `
-  <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stop-color="${C.blue}"/><stop offset=".35" stop-color="${C.purple}"/><stop offset=".7" stop-color="${C.pink}"/><stop offset="1" stop-color="${C.red}"/>
-  </linearGradient>
-  <clipPath id="cardclip"><rect width="${W}" height="${H}" rx="18"/></clipPath>
-  <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="0" gradientUnits="userSpaceOnUse">
-    <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
-    <animateTransform attributeName="gradientTransform" type="translate" from="-600 0" to="700 0" dur="4s" repeatCount="indefinite"/>
-  </linearGradient>`;
-  const body = `
-  <g clip-path="url(#cardclip)">
-    <rect x="0" y="0" width="${W}" height="4" fill="url(#g)"/>
-    <rect x="0" y="0" width="${W}" height="4" fill="url(#sheen)" opacity=".7"/>
-  </g>
-  <text x="24" y="40" class="mono up" font-size="12" letter-spacing="1.5" fill="${C.pink}">${esc(c.kicker)}</text>
-  <g class="up" style="animation-delay:.1s">
-    <rect x="${W - 24 - sw}" y="22" width="${sw}" height="24" rx="12" fill="${C.green}" fill-opacity=".12" stroke="${C.green}" stroke-opacity=".5"/>
-    <circle cx="${W - 24 - sw + 14}" cy="34" r="4" fill="${C.green}"><animate attributeName="opacity" values="1;.25;1" dur="1.6s" repeatCount="indefinite"/></circle>
-    <text x="${W - 24 - sw + 24}" y="39" class="mono" font-size="12" font-weight="700" fill="${C.green}">${esc(c.status)}</text>
-  </g>
-  <text x="24" y="70" class="sans up" style="animation-delay:.2s" font-size="24" font-weight="800" fill="${C.text}">${esc(c.title)}</text>
-  <text x="24" y="90" class="sans up" style="animation-delay:.3s" font-size="14" fill="${C.muted}">${esc(c.tagline)}</text>
-  ${bullets}
-  <g class="up" style="animation-delay:1s">${chips}</g>`;
-  write(c.file, shell(W, H, defs, body));
+function stack(th) {
+  const W = PANEL_W, H = 300, col = (W - 2 * PAD) / STACK.length;
+  let b = panel(th, W, H);
+  STACK.forEach((s, i) => {
+    const x = PAD + i * col;
+    if (i) b += `<line x1="${r(x - 16)}" y1="${PAD}" x2="${r(x - 16)}" y2="${H - PAD}" stroke="${th.border}"/>`;
+    b += `<g class="in" style="${delay(i * 50)}">`;
+    b += text(x, 60, s.title, s.focus ? TYPE.captionStrong : TYPE.caption, s.focus ? th.accent : th.text3);
+    s.items.forEach((it, j) => { b += text(x, 98 + j * 26, it, TYPE.sm, s.focus ? th.text : th.text2); });
+    b += '</g>';
+  });
+  return { w: W, h: H, body: b, title: STACK.map((s) => `${s.title}: ${s.items.join(', ')}`).join('. ') };
 }
 
-// ---------- FOOTER ----------
-function footer() {
-  const W = 1200, H = 150;
-  const wave = (amp, y, dur, col, op) => {
-    const d1 = `M0,${y} C200,${y - amp} 400,${y + amp} 600,${y} S1000,${y - amp} 1200,${y} V${H} H0 Z`;
-    const d2 = `M0,${y} C200,${y + amp} 400,${y - amp} 600,${y} S1000,${y + amp} 1200,${y} V${H} H0 Z`;
-    return `<path d="${d1}" fill="${col}" opacity="${op}"><animate attributeName="d" values="${d1};${d2};${d1}" dur="${dur}s" repeatCount="indefinite"/></path>`;
-  };
-  const defs = gradDefs() + `<clipPath id="r"><rect width="${W}" height="${H}" rx="18"/></clipPath>`;
-  const body = `
-  <g clip-path="url(#r)">
-    ${wave(22, 96, 7, C.blue, 0.25)}${wave(18, 108, 9, C.purple, 0.3)}${wave(14, 120, 6, C.pink, 0.35)}
-  </g>
-  <text x="${W / 2}" y="58" text-anchor="middle" class="sans up" font-size="26" font-weight="800" fill="${C.text}">Let's build something that ships.</text>
-  <text x="${W / 2}" y="86" text-anchor="middle" class="mono up" style="animation-delay:.3s" font-size="14" fill="${C.muted}">immediate start · Bengaluru in-office / hybrid · remote</text>`;
-  write('footer.svg', shell(W, H, defs, body));
+function contact(th) {
+  const W = PANEL_W, H = 176;
+  let b = panel(th, W, H);
+  b += `<g class="fade"><circle cx="${PAD + 4}" cy="51.5" r="4" fill="${th.accent}" class="pulse"/>${text(PAD + 18, 56, 'Open to work', TYPE.caption, th.text3)}</g>`;
+  b += text(PAD, 100, CONTACT.title, TYPE.h2, th.text, { cls: 'in', style: delay(80) });
+  b += text(PAD, 132, CONTACT.body, TYPE.body, th.text2, { cls: 'in', style: delay(140) });
+  b += text(W - PAD, 56, CONTACT.email, TYPE.code, th.text2, { anchor: 'end', cls: 'fade', style: delay(200) });
+  return { w: W, h: H, body: b, title: `${CONTACT.title} ${CONTACT.body} ${CONTACT.email}` };
 }
 
-hero(); stats(); timeline(); pipeline(); CARDS.forEach(card); footer();
+// ============================== CONTRAST CHECK ==============================
+function lum(hex) {
+  const [rr, g, bb] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * rr + 0.7152 * g + 0.0722 * bb;
+}
+const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+for (const [name, th] of Object.entries(THEMES)) {
+  const pairs = [['text', 'surface'], ['text2', 'surface'], ['text3', 'surface'], ['text3', 'inset'], ['accent', 'surface'], ['onAccent', 'accent']];
+  console.log(`contrast ${name}: ${pairs.map(([f, bg]) => { const v = ratio(th[f], th[bg]); return `${f}/${bg} ${v.toFixed(2)}${v < 4.5 ? ' FAIL' : ''}`; }).join(' | ')}`);
+}
+
+// ============================== BUILD ==============================
+const jobs = [
+  ['hero', hero], ['impact', impact], ['experience', experience], ['pipeline', pipeline], ['stack', stack], ['contact', contact],
+  ...SECTIONS.map((s, i) => [`section-${i + 1}`, (th) => sectionHeader(th, s)]),
+  ...CARDS.map((c, i) => [c.file, (th) => card(th, c, i)]),
+  ...BUTTONS.map((bt) => [bt.file, (th) => button(th, bt)]),
+];
+
+// pass 1: render (collects every glyph used)
+const rendered = [];
+for (const [name, fn] of jobs) for (const theme of Object.keys(THEMES)) rendered.push([`${name}-${theme}.svg`, fn(THEMES[theme])]);
+
+// subset the fonts to those glyphs and embed them
+const tmp = mkdtempSync(join(tmpdir(), 'svgfonts-'));
+const chars = join(tmp, 'chars.txt');
+writeFileSync(chars, [...GLYPHS].join('') + '0123456789,~%+');
+const faces = [
+  ['Geist', 400, 'geist-sans-latin-400-normal.woff2'], ['Geist', 600, 'geist-sans-latin-600-normal.woff2'],
+  ['Geist Mono', 400, 'geist-mono-latin-400-normal.woff2'], ['Geist Mono', 500, 'geist-mono-latin-500-normal.woff2'],
+];
+FONT_CSS = faces.map(([fam, w, file]) => {
+  const dest = join(tmp, file);
+  execFileSync('python3', ['-I', join(SCRIPTS, 'fonttool.py'), 'subset', join(SCRIPTS, 'fonts', file), chars, dest], { stdio: 'ignore' });
+  return `@font-face{font-family:'${fam}';font-weight:${w};src:url(data:font/woff2;base64,${readFileSync(dest).toString('base64')}) format('woff2')}`;
+}).join('');
+rmSync(tmp, { recursive: true, force: true });
+
+// pass 2: write
+rmSync(OUT, { recursive: true, force: true });
+mkdirSync(OUT, { recursive: true });
+let total = 0;
+for (const [file, c] of rendered) {
+  const svg = svgDoc(c.w, c.h, c.body, c.css, c.title);
+  total += svg.length;
+  writeFileSync(join(OUT, file), svg);
+}
+console.log(`wrote ${rendered.length} files to assets/ (${(total / 1024).toFixed(0)} KB total)`);
