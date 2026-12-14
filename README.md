@@ -9,7 +9,7 @@
 <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/section-1-dark.svg"><img src="./assets/section-1-light.svg" width="100%" alt="01 Impact"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/impact-dark.svg"><img src="./assets/impact-light.svg" width="100%" alt="About 80% less manual processing time on regulatory research at NexAssure AI. 1,000+ people using an app I helped ship at Acecard. 200+ issues fixed across Go, React Native and web at Acecard. 1,000+ legal records scraped and structured. 20+ global regions in one LLM dashboard."></picture>
 
-<br><br>
+<br>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/section-2-dark.svg"><img src="./assets/section-2-light.svg" width="100%" alt="02 Experience"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/experience-dark.svg"><img src="./assets/experience-light.svg" width="100%" alt="Timeline: NexAssure AI, Full Stack AI Intern, April 2026 to now. Acecard, Software Development Engineer, June to July 2026. Side projects: RAG PDF Assistant in July, Drape AI and ClipBord in September."></picture>
@@ -51,7 +51,7 @@
 <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/section-3-dark.svg"><img src="./assets/section-3-light.svg" width="100%" alt="03 How I build pipelines"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/pipeline-dark.svg"><img src="./assets/pipeline-light.svg" width="100%" alt="Pipeline at NexAssure AI: legal portal sources, Python scrapers, extraction of 1,000+ records, LLM research via OpenRouter, a query engine filtered by region and domain, and Excel reports for 20+ regions."></picture>
 
-<br><br>
+<br>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/section-4-dark.svg"><img src="./assets/section-4-light.svg" width="100%" alt="04 Selected work"></picture>
 <a href="https://agentic-commerce-ruby.vercel.app"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/card-drape-dark.svg"><img src="./assets/card-drape-light.svg" width="50%" alt="Drape AI: shopping agents that negotiate size, colour and budget, with RAG on ChromaDB, Razorpay payments and code-level guardrails."></picture></a><a href="https://clipbord.in"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/card-clipbord-dark.svg"><img src="./assets/card-clipbord-light.svg" width="50%" alt="ClipBord: production e-commerce store with 25+ REST endpoints, JWT and role-based access control."></picture></a>
@@ -110,6 +110,6 @@ Most bugs come from skipped basics. By default I use bcrypt for passwords, helme
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Atharv1507/Atharv1507/output/github-snake-dark.svg"><img src="https://raw.githubusercontent.com/Atharv1507/Atharv1507/output/github-snake.svg" width="100%" alt="Contribution graph animation"></picture>
 
-<br><br>
+<br>
 
 <a href="mailto:aggarwal.atharv15@gmail.com"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/contact-dark.svg"><img src="./assets/contact-light.svg" width="100%" alt="Looking for an SDE or AI internship. Bengaluru in-office or hybrid, or remote. I can start immediately. aggarwal.atharv15@gmail.com"></picture></a>
